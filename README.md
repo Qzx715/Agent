@@ -10,6 +10,8 @@
 
 项目默认使用 ReAct 流程：LLM 每一步在 `Action` 调工具和 `Final Answer` 之间做选择，工具返回会作为 `Observation` 进入下一步。项目也保留本地规则兜底和模板回答兜底。天气工具默认优先调用真实 Open-Meteo API，失败时回退到本地模拟数据。项目不需要安装第三方依赖。
 
+项目还支持最小短期会话记忆：同一个 `Agent` 实例会保留最近几轮用户任务、回答和工具摘要，用于理解“那适合骑车吗？”这类上下文追问。记忆只保存在当前进程内，不会写入数据库或文件。
+
 ## 快速运行
 
 ```bash
@@ -26,6 +28,12 @@
 
 ```bash
 .venv/bin/python main.py "帮我查上海天气" --trace
+```
+
+启动多轮会话：
+
+```bash
+.venv/bin/python main.py --chat --trace
 ```
 
 运行测试：
@@ -45,6 +53,8 @@ AGENT_PLANNER=auto
 AGENT_ANSWERER=auto
 AGENT_MODE=react
 REACT_MAX_STEPS=4
+AGENT_MEMORY_ENABLED=true
+AGENT_MEMORY_MAX_TURNS=3
 LLM_API_KEY=你的真实 API Key
 LLM_MODEL=gpt-5
 WEATHER_PROVIDER=auto
@@ -63,6 +73,7 @@ WEATHER_PROVIDER=auto
 │   ├── answerer.py                 # 最终回答生成器
 │   ├── config.py                   # 环境变量配置
 │   ├── llm.py                      # OpenAI-compatible LLM 客户端
+│   ├── memory.py                   # 最小短期会话记忆
 │   ├── models.py                   # Message、ToolCall、ToolResult 等数据结构
 │   ├── planner.py                  # 规则规划器：判断是否调用工具
 │   ├── react.py                    # ReAct Thought/Action/Observation 循环
@@ -81,6 +92,7 @@ WEATHER_PROVIDER=auto
 2. `src/mini_agent/tools.py`
 3. `src/mini_agent/planner.py`
 4. `src/mini_agent/react.py`
-5. `src/mini_agent/agent.py`
-6. `main.py`
-7. `docs/environment_git_and_upgrade.md`
+5. `src/mini_agent/memory.py`
+6. `src/mini_agent/agent.py`
+7. `main.py`
+8. `docs/environment_git_and_upgrade.md`

@@ -2,10 +2,12 @@ from mini_agent.answerer import LLMAnswerer, TemplateAnswerer
 from mini_agent.agent import Agent, create_default_agent
 from mini_agent.config import Settings, load_settings
 from mini_agent.llm import OpenAICompatibleChatClient
+from mini_agent.memory import SessionMemory
 from mini_agent.models import (
     AgentResponse,
     AnswerResult,
     Message,
+    MemoryTurn,
     ReActDecision,
     ReActStep,
     ToolCall,
@@ -22,6 +24,7 @@ __all__ = [
     "LLMPlanner",
     "LLMAnswerer",
     "Message",
+    "MemoryTurn",
     "OpenAICompatibleChatClient",
     "ReActDecision",
     "ReActStep",
@@ -29,6 +32,7 @@ __all__ = [
     "LLMReActReasoner",
     "RuleBasedReActReasoner",
     "Settings",
+    "SessionMemory",
     "TemplateAnswerer",
     "Tool",
     "ToolCall",

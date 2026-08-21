@@ -29,7 +29,9 @@ from mini_agent.tools import create_default_registry  # noqa: E402
 
 
 TEST_SETTINGS = Settings(
+    agent_mode="rule_react",
     planner="rule",
+    answerer="template",
     weather_provider="mock",
 )
 
@@ -222,6 +224,36 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(response.tool_calls[0].name, "get_weather")
         self.assertEqual(response.react_steps[0].source, "llm_react")
         self.assertEqual(response.react_steps[1].source, "llm_react")
+
+    def test_short_term_memory_resolves_contextual_follow_up(self) -> None:
+        agent = create_default_agent(TEST_SETTINGS)
+
+        first = agent.run("帮我查上海天气")
+        second = agent.run("那适合骑车吗")
+
+        self.assertEqual(first.memory_turns[0].metadata["latest_city"], "上海")
+        self.assertEqual(second.tool_calls[0].arguments, {"city": "上海"})
+        self.assertEqual(len(second.memory_turns), 2)
+        self.assertTrue(
+            any(message.metadata.get("memory_turn") == 1 for message in second.messages)
+        )
+
+    def test_short_term_memory_keeps_recent_turn_limit(self) -> None:
+        settings = Settings(
+            agent_mode="rule_react",
+            planner="rule",
+            answerer="template",
+            weather_provider="mock",
+            memory_max_turns=1,
+        )
+        agent = create_default_agent(settings)
+
+        agent.run("帮我查上海天气")
+        response = agent.run("帮我查北京天气")
+
+        self.assertEqual(len(response.memory_turns), 1)
+        self.assertEqual(response.memory_turns[0].index, 2)
+        self.assertEqual(response.memory_turns[0].metadata["latest_city"], "北京")
 
 
 if __name__ == "__main__":

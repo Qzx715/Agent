@@ -14,6 +14,8 @@ class Settings:
     planner: str = "auto"
     answerer: str = "auto"
     react_max_steps: int = 4
+    memory_enabled: bool = True
+    memory_max_turns: int = 3
     llm_api_key: str = ""
     llm_base_url: str = DEFAULT_LLM_BASE_URL
     llm_model: str = "gpt-5"
@@ -50,6 +52,8 @@ def load_settings(env_file: str | Path = ".env") -> Settings:
         planner=os.getenv("AGENT_PLANNER", "auto").strip().lower(),
         answerer=os.getenv("AGENT_ANSWERER", "auto").strip().lower(),
         react_max_steps=_int_env("REACT_MAX_STEPS", 4),
+        memory_enabled=_bool_env("AGENT_MEMORY_ENABLED", True),
+        memory_max_turns=_int_env("AGENT_MEMORY_MAX_TURNS", 3),
         llm_api_key=(
             os.getenv("LLM_API_KEY")
             or os.getenv("OPENAI_API_KEY")
@@ -92,3 +96,11 @@ def _int_env(name: str, default: int) -> int:
     except ValueError:
         return default
     return max(1, value)
+
+
+def _bool_env(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+
+    return raw.strip().lower() in {"1", "true", "yes", "on"}

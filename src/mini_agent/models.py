@@ -57,6 +57,15 @@ class ReActDecision:
 
 
 @dataclass
+class MemoryTurn:
+    index: int
+    user_task: str
+    assistant_answer: str
+    tool_summaries: list[str] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
 class AgentResponse:
     task: str
     answer: str
@@ -64,6 +73,7 @@ class AgentResponse:
     tool_calls: list[ToolCall] = field(default_factory=list)
     tool_results: list[ToolResult] = field(default_factory=list)
     react_steps: list[ReActStep] = field(default_factory=list)
+    memory_turns: list[MemoryTurn] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

@@ -172,6 +172,8 @@ git version 2.53.0
 ```bash
 AGENT_MODE=react
 REACT_MAX_STEPS=4
+AGENT_MEMORY_ENABLED=true
+AGENT_MEMORY_MAX_TURNS=3
 AGENT_PLANNER=auto
 AGENT_ANSWERER=auto
 LLM_API_KEY=你的真实 API Key
@@ -238,6 +240,37 @@ ReAct 控制器会返回类似这样的 JSON：
 ```
 
 如果没有配置 API key，或者 LLM 调用失败，项目会自动回退到本地规则和模板回答，保证学习流程不中断。
+
+## 7.1 短期会话记忆
+
+当前项目支持最小短期会话记忆：
+
+```bash
+AGENT_MEMORY_ENABLED=true
+AGENT_MEMORY_MAX_TURNS=3
+```
+
+它的作用是：同一个 `Agent` 实例会保存最近几轮用户任务、助手回答和工具摘要。这样用户可以连续追问：
+
+```text
+用户：帮我查上海天气
+用户：那适合骑车吗？
+```
+
+第二轮里的“那”会结合上一轮记住的城市“上海”来理解。
+
+注意：
+
+- 这是进程内短期记忆。
+- 关闭程序后记忆消失。
+- 不会写入 `.env`、数据库、文件或远程服务。
+- 适合当前学习阶段，不会引入数据库和向量检索复杂度。
+
+命令行多轮会话：
+
+```bash
+.venv/bin/python main.py --chat --trace
+```
 
 ## 8. 真实天气工具
 

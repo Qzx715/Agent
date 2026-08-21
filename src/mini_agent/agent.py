@@ -3,6 +3,7 @@ from __future__ import annotations
 from mini_agent.answerer import Answerer, LLMAnswerer, TemplateAnswerer
 from mini_agent.config import Settings, load_settings
 from mini_agent.llm import OpenAICompatibleChatClient
+from mini_agent.memory import SessionMemory
 from mini_agent.models import (
     AgentResponse,
     AnswerResult,
@@ -27,6 +28,7 @@ class Agent:
         system_prompt: str,
         react_reasoner: ReActReasoner | None = None,
         react_max_steps: int = 4,
+        memory: SessionMemory | None = None,
     ) -> None:
         self.name = name
         self.tools = tools
@@ -35,22 +37,28 @@ class Agent:
         self.system_prompt = system_prompt
         self.react_reasoner = react_reasoner
         self.react_max_steps = react_max_steps
+        self.memory = memory
 
     def run(self, task: str) -> AgentResponse:
         if self.react_reasoner is not None:
-            return self._run_react(task)
+            response = self._run_react(task)
+        else:
+            response = self._run_plan_once(task)
 
-        return self._run_plan_once(task)
+        self._remember(task, response)
+        return response
 
     def _run_plan_once(self, task: str) -> AgentResponse:
+        reasoning_task = self._contextualize_task(task)
         # messages 是 agent 的运行轨迹，既用于调试，也方便后续接入真实 LLM 多轮对话。
         messages = [
             Message(role="system", content=self.system_prompt),
+            *self._memory_messages(),
             Message(role="user", content=task),
         ]
 
         # planner 只负责“决定是否调工具以及生成参数”，真正执行由工具注册表完成。
-        tool_calls = self.planner.plan(task, self.tools)
+        tool_calls = self.planner.plan(reasoning_task, self.tools)
         if not tool_calls:
             answer = self._answer_without_tool(task)
             messages.append(Message(role="assistant", content=answer))
@@ -65,7 +73,7 @@ class Agent:
         )
 
         tool_results = self._execute_tools(tool_calls, messages)
-        answer_result = self._generate_final_answer(task, messages, tool_results)
+        answer_result = self._generate_final_answer(reasoning_task, messages, tool_results)
         answer = answer_result.content
         messages.append(
             Message(
@@ -87,9 +95,11 @@ class Agent:
         )
 
     def _run_react(self, task: str) -> AgentResponse:
+        reasoning_task = self._contextualize_task(task)
         # ReAct 主循环：Thought -> Action -> Observation -> ... -> Final Answer。
         messages = [
             Message(role="system", content=self.system_prompt),
+            *self._memory_messages(),
             Message(role="user", content=task),
         ]
         tool_calls: list[ToolCall] = []
@@ -98,7 +108,7 @@ class Agent:
 
         for step_index in range(1, self.react_max_steps + 1):
             decision = self.react_reasoner.next_step(
-                task=task,
+                task=reasoning_task,
                 tools=self.tools,
                 messages=messages,
                 tool_results=tool_results,
@@ -187,7 +197,7 @@ class Agent:
                 )
             )
 
-        answer_result = self._generate_final_answer(task, messages, tool_results)
+        answer_result = self._generate_final_answer(reasoning_task, messages, tool_results)
         answer = answer_result.content
         react_steps.append(
             ReActStep(
@@ -217,6 +227,22 @@ class Agent:
             tool_results=tool_results,
             react_steps=react_steps,
         )
+
+    def _memory_messages(self) -> list[Message]:
+        if self.memory is None:
+            return []
+        return self.memory.to_messages()
+
+    def _contextualize_task(self, task: str) -> str:
+        if self.memory is None:
+            return task
+        return self.memory.contextualize_task(task)
+
+    def _remember(self, task: str, response: AgentResponse) -> None:
+        if self.memory is None:
+            return
+        self.memory.remember(task, response)
+        response.memory_turns = self.memory.snapshot()
 
     def _execute_tools(
         self,
@@ -271,6 +297,7 @@ def create_default_agent(settings: Settings | None = None) -> Agent:
     planner = create_planner(settings, llm_client)
     answerer = create_answerer(settings, llm_client)
     react_reasoner = create_react_reasoner(settings, llm_client, planner, answerer)
+    memory = create_memory(settings)
 
     return Agent(
         name="MiniAgent",
@@ -282,6 +309,7 @@ def create_default_agent(settings: Settings | None = None) -> Agent:
         answerer=answerer,
         react_reasoner=react_reasoner,
         react_max_steps=settings.react_max_steps,
+        memory=memory,
         system_prompt=(
             "你是一个最小 ReAct agent。你的职责是理解用户任务，"
             "必要时按 Thought/Action/Observation 流程调用工具，"
@@ -333,3 +361,9 @@ def create_react_reasoner(
         return fallback
 
     return LLMReActReasoner(llm_client, fallback=fallback)
+
+
+def create_memory(settings: Settings) -> SessionMemory | None:
+    if not settings.memory_enabled:
+        return None
+    return SessionMemory(max_turns=settings.memory_max_turns)

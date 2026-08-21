@@ -32,7 +32,19 @@ class RuleBasedPlanner:
         return [ToolCall(name="get_weather", arguments={"city": city})]
 
     def _is_weather_task(self, task: str) -> bool:
-        weather_keywords = ("天气", "气温", "温度", "下雨", "出门带伞")
+        weather_keywords = (
+            "天气",
+            "气温",
+            "温度",
+            "下雨",
+            "出门带伞",
+            "带伞",
+            "骑车",
+            "出门",
+            "户外",
+            "跑步",
+            "通勤",
+        )
         return any(keyword in task for keyword in weather_keywords)
 
     def _extract_city(self, task: str) -> str | None:

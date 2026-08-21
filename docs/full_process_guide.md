@@ -21,7 +21,8 @@
 2. ReAct 控制器：判断下一步是继续调用工具，还是输出最终回答。
 3. 规划/兜底器：LLM 不可用时，用规则判断需要哪个工具和参数。
 4. 工具系统：把可用工具注册起来，并按名称调用。
-5. 结果生成：把工具返回的数据交给 LLM 或模板回答器，整理成用户能看懂的回答。
+5. 短期记忆：保存最近几轮任务和回答，支持上下文追问。
+6. 结果生成：把工具返回的数据交给 LLM 或模板回答器，整理成用户能看懂的回答。
 
 本项目中，这四个部分分别对应：
 
@@ -30,6 +31,7 @@
 规划器        -> src/mini_agent/planner.py
 ReAct 控制器  -> src/mini_agent/react.py
 工具系统      -> src/mini_agent/tools.py
+短期记忆      -> src/mini_agent/memory.py
 结果生成      -> src/mini_agent/answerer.py
 ```
 
@@ -370,6 +372,22 @@ if decision.kind == "final":
 .venv/bin/python main.py "帮我查上海天气" --trace
 ```
 
+如果要体验短期会话记忆，使用 `--chat`：
+
+```bash
+.venv/bin/python main.py --chat --trace
+```
+
+示例：
+
+```text
+你：帮我查上海天气
+助手：我查到了：上海天气...
+
+你：那适合骑车吗？
+助手：会结合上一轮记住的上海继续处理。
+```
+
 你会看到完整的内部数据，包括：
 
 - 用户任务
@@ -378,10 +396,49 @@ if decision.kind == "final":
 - tool_calls
 - tool_results
 - react_steps
+- memory_turns
 
 这对学习 agent 非常有帮助，因为 agent 开发的一个核心习惯就是观察 trace。
 
-## 10. 如何新增一个工具
+## 10. 短期会话记忆是如何工作的
+
+文件：`src/mini_agent/memory.py`
+
+当前实现是 `SessionMemory`，它只保存在当前 `Agent` 实例里：
+
+```text
+Agent 实例创建
+  -> 第 1 轮 run() 后写入 MemoryTurn
+  -> 第 2 轮 run() 前读取历史 memory messages
+  -> ReAct reasoner 基于当前任务 + 历史记忆做决策
+```
+
+每一轮记忆会保存：
+
+- 用户任务
+- 助手回答
+- 工具结果摘要
+- 最近城市等 metadata
+
+这让本地规则兜底也能处理一类简单追问：
+
+```text
+第 1 轮：帮我查上海天气
+第 2 轮：那适合骑车吗？
+```
+
+第 2 轮会被补充上下文为“关于上海，那适合骑车吗？”，再交给 ReAct 处理。
+
+这不是长期记忆：
+
+- 不落盘
+- 不跨进程
+- 不接数据库
+- 不做向量检索
+
+它的目标是先让你理解多轮记忆的最小工程形态。
+
+## 11. 如何新增一个工具
 
 假设你想新增一个“计算器工具”。
 
@@ -421,7 +478,7 @@ registry.register(create_calculator_tool())
 
 在真实 LLM agent 中，第四步通常由大模型根据工具描述自动完成。
 
-## 11. 真实 LLM 是如何接入的
+## 12. 真实 LLM 是如何接入的
 
 真实 LLM 接入代码在：
 
@@ -455,7 +512,7 @@ decision = self.react_reasoner.next_step(...)
 
 这说明好的框架设计会把“决策”“执行”“观察”“回答”分开。
 
-## 12. 为什么要写测试
+## 13. 为什么要写测试
 
 文件：`tests/test_agent.py`
 
@@ -467,6 +524,8 @@ decision = self.react_reasoner.next_step(...)
 4. LLM 返回 JSON 时可以被解析成 `ToolCall`。
 5. 默认 agent 会记录 `react_steps`。
 6. LLM ReAct 可以先执行 action，再输出 final。
+7. 短期记忆能解析“那适合骑车吗？”这类上下文追问。
+8. 短期记忆会按最大轮数裁剪。
 
 运行：
 
@@ -476,7 +535,7 @@ decision = self.react_reasoner.next_step(...)
 
 agent 开发很容易出现“模型看似聪明，但调用错工具”的问题。测试可以帮你固定关键行为。
 
-## 13. 面试视角：你应该讲清楚什么
+## 14. 面试视角：你应该讲清楚什么
 
 如果面试官问你“agent 框架怎么设计”，你可以从这几个点讲：
 
@@ -486,9 +545,10 @@ agent 开发很容易出现“模型看似聪明，但调用错工具”的问�
 - 规划器和执行器要分离，这样可以从规则规划器平滑升级到 LLM 规划器。
 - trace 很重要，因为 agent 的错误通常发生在“选错工具”或“参数提取错”。
 - ReAct 比单步 tool calling 多了 Observation 后继续决策的循环能力。
+- 短期记忆和长期记忆不同，当前项目只实现进程内最近 N 轮会话记忆。
 - 真实系统还需要权限控制、错误重试、超时、日志、评估和安全边界。
 
-## 14. 下一步学习建议
+## 15. 下一步学习建议
 
 你可以按这个顺序继续扩展：
 
