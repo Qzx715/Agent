@@ -3,8 +3,16 @@ from __future__ import annotations
 from mini_agent.answerer import Answerer, LLMAnswerer, TemplateAnswerer
 from mini_agent.config import Settings, load_settings
 from mini_agent.llm import OpenAICompatibleChatClient
-from mini_agent.models import AgentResponse, AnswerResult, Message, ToolCall, ToolResult
+from mini_agent.models import (
+    AgentResponse,
+    AnswerResult,
+    Message,
+    ReActStep,
+    ToolCall,
+    ToolResult,
+)
 from mini_agent.planner import LLMPlanner, Planner, RuleBasedPlanner
+from mini_agent.react import LLMReActReasoner, ReActReasoner, RuleBasedReActReasoner
 from mini_agent.tools import ToolRegistry, create_default_registry
 
 
@@ -17,14 +25,24 @@ class Agent:
         planner: Planner,
         answerer: Answerer,
         system_prompt: str,
+        react_reasoner: ReActReasoner | None = None,
+        react_max_steps: int = 4,
     ) -> None:
         self.name = name
         self.tools = tools
         self.planner = planner
         self.answerer = answerer
         self.system_prompt = system_prompt
+        self.react_reasoner = react_reasoner
+        self.react_max_steps = react_max_steps
 
     def run(self, task: str) -> AgentResponse:
+        if self.react_reasoner is not None:
+            return self._run_react(task)
+
+        return self._run_plan_once(task)
+
+    def _run_plan_once(self, task: str) -> AgentResponse:
         # messages 是 agent 的运行轨迹，既用于调试，也方便后续接入真实 LLM 多轮对话。
         messages = [
             Message(role="system", content=self.system_prompt),
@@ -66,6 +84,138 @@ class Agent:
             messages=messages,
             tool_calls=tool_calls,
             tool_results=tool_results,
+        )
+
+    def _run_react(self, task: str) -> AgentResponse:
+        # ReAct 主循环：Thought -> Action -> Observation -> ... -> Final Answer。
+        messages = [
+            Message(role="system", content=self.system_prompt),
+            Message(role="user", content=task),
+        ]
+        tool_calls: list[ToolCall] = []
+        tool_results: list[ToolResult] = []
+        react_steps: list[ReActStep] = []
+
+        for step_index in range(1, self.react_max_steps + 1):
+            decision = self.react_reasoner.next_step(
+                task=task,
+                tools=self.tools,
+                messages=messages,
+                tool_results=tool_results,
+                step_index=step_index,
+            )
+
+            if decision.kind == "final":
+                answer = decision.final_answer or self._answer_without_tool(task)
+                react_steps.append(
+                    ReActStep(
+                        index=step_index,
+                        thought=decision.thought,
+                        final_answer=answer,
+                        source=decision.source,
+                        error=decision.error,
+                    )
+                )
+                messages.append(
+                    Message(
+                        role="assistant",
+                        content=answer,
+                        metadata={
+                            "react_step": step_index,
+                            "thought": decision.thought,
+                            "answer_source": decision.source,
+                            "answer_error": decision.error,
+                        },
+                    )
+                )
+                return AgentResponse(
+                    task=task,
+                    answer=answer,
+                    messages=messages,
+                    tool_calls=tool_calls,
+                    tool_results=tool_results,
+                    react_steps=react_steps,
+                )
+
+            if decision.tool_call is None:
+                answer = self._answer_without_tool(task)
+                react_steps.append(
+                    ReActStep(
+                        index=step_index,
+                        thought=decision.thought or "ReAct action 缺少工具调用。",
+                        final_answer=answer,
+                        source="react_error",
+                        error="action decision missing tool_call",
+                    )
+                )
+                messages.append(Message(role="assistant", content=answer))
+                return AgentResponse(
+                    task=task,
+                    answer=answer,
+                    messages=messages,
+                    tool_calls=tool_calls,
+                    tool_results=tool_results,
+                    react_steps=react_steps,
+                )
+
+            call = decision.tool_call
+            tool_calls.append(call)
+            messages.append(
+                Message(
+                    role="assistant",
+                    content=f"Action: {call.name}",
+                    metadata={
+                        "react_step": step_index,
+                        "thought": decision.thought,
+                        "action": call.__dict__,
+                        "action_source": decision.source,
+                        "action_error": decision.error,
+                    },
+                )
+            )
+            result = self._execute_tools([call], messages)[0]
+            tool_results.append(result)
+            react_steps.append(
+                ReActStep(
+                    index=step_index,
+                    thought=decision.thought,
+                    action=call.name,
+                    action_input=call.arguments,
+                    observation=result.content,
+                    source=decision.source,
+                    error=decision.error,
+                )
+            )
+
+        answer_result = self._generate_final_answer(task, messages, tool_results)
+        answer = answer_result.content
+        react_steps.append(
+            ReActStep(
+                index=self.react_max_steps + 1,
+                thought="达到最大 ReAct 步数，基于已有观察生成最终回答。",
+                final_answer=answer,
+                source=f"max_steps_{answer_result.source}",
+                error=answer_result.error,
+            )
+        )
+        messages.append(
+            Message(
+                role="assistant",
+                content=answer,
+                metadata={
+                    "react_max_steps_hit": True,
+                    "answer_source": f"max_steps_{answer_result.source}",
+                    "answer_error": answer_result.error,
+                },
+            )
+        )
+        return AgentResponse(
+            task=task,
+            answer=answer,
+            messages=messages,
+            tool_calls=tool_calls,
+            tool_results=tool_results,
+            react_steps=react_steps,
         )
 
     def _execute_tools(
@@ -120,6 +270,7 @@ def create_default_agent(settings: Settings | None = None) -> Agent:
     llm_client = create_llm_client(settings)
     planner = create_planner(settings, llm_client)
     answerer = create_answerer(settings, llm_client)
+    react_reasoner = create_react_reasoner(settings, llm_client, planner, answerer)
 
     return Agent(
         name="MiniAgent",
@@ -129,9 +280,12 @@ def create_default_agent(settings: Settings | None = None) -> Agent:
         ),
         planner=planner,
         answerer=answerer,
+        react_reasoner=react_reasoner,
+        react_max_steps=settings.react_max_steps,
         system_prompt=(
-            "你是一个最小 agent。你的职责是理解用户任务，"
-            "必要时调用工具，并基于工具结果回复用户。"
+            "你是一个最小 ReAct agent。你的职责是理解用户任务，"
+            "必要时按 Thought/Action/Observation 流程调用工具，"
+            "并基于工具观察结果回复用户。"
         ),
     )
 
@@ -163,3 +317,19 @@ def create_answerer(
         return TemplateAnswerer()
 
     return LLMAnswerer(llm_client, fallback=TemplateAnswerer())
+
+
+def create_react_reasoner(
+    settings: Settings,
+    llm_client: OpenAICompatibleChatClient,
+    planner: Planner,
+    answerer: Answerer,
+) -> ReActReasoner | None:
+    if settings.agent_mode in {"plan", "single"}:
+        return None
+
+    fallback = RuleBasedReActReasoner(planner=planner, answerer=answerer)
+    if settings.agent_mode == "rule_react":
+        return fallback
+
+    return LLMReActReasoner(llm_client, fallback=fallback)

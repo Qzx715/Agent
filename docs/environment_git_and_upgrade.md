@@ -170,7 +170,10 @@ git version 2.53.0
 配置项示例：
 
 ```bash
+AGENT_MODE=react
+REACT_MAX_STEPS=4
 AGENT_PLANNER=auto
+AGENT_ANSWERER=auto
 LLM_API_KEY=你的真实 API Key
 LLM_MODEL=gpt-5
 WEATHER_PROVIDER=auto
@@ -192,34 +195,49 @@ OPENAI_BASE_URL=https://api.openai.com/v1/chat/completions
 
 ## 7. LLM 在项目里做什么
 
-升级前，项目使用 `RuleBasedPlanner`：
+当前项目默认使用 ReAct 循环：
 
 ```text
-用户任务 -> 规则判断 -> ToolCall
+用户任务 -> Thought -> Action -> Observation -> Thought -> Final Answer
 ```
 
-升级后，默认使用 `LLMPlanner`：
+其中 LLM 主要参与两件事：
+
+- ReAct 控制：判断下一步是调用工具还是最终回答。
+- 最终回答：基于工具 Observation 给出自然语言回复。
+
+如果 LLM 不可用，项目会回退到本地规则 ReAct：
 
 ```text
-用户任务 + 工具描述 -> LLM -> JSON 工具调用 -> ToolCall
+RuleBasedPlanner -> ToolCall -> ToolResult -> TemplateAnswerer
 ```
 
-LLM 需要返回类似这样的 JSON：
+ReAct 控制器会返回类似这样的 JSON：
 
 ```json
 {
-  "tool_calls": [
-    {
+  "type": "action",
+  "thought": "需要查询上海天气。",
+  "action": {
       "name": "get_weather",
       "arguments": {
         "city": "上海"
       }
-    }
-  ]
+  }
 }
 ```
 
-如果没有配置 API key，或者 LLM 调用失败，项目会自动回退到规则规划器，保证学习流程不中断。
+如果已经可以回答，则返回：
+
+```json
+{
+  "type": "final",
+  "thought": "已经根据天气观察生成回答。",
+  "final_answer": "上海现在适合出门，但建议带伞。"
+}
+```
+
+如果没有配置 API key，或者 LLM 调用失败，项目会自动回退到本地规则和模板回答，保证学习流程不中断。
 
 ## 8. 真实天气工具
 

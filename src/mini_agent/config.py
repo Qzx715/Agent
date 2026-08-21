@@ -10,8 +10,10 @@ DEFAULT_LLM_BASE_URL = "https://api.openai.com/v1/chat/completions"
 
 @dataclass(frozen=True)
 class Settings:
+    agent_mode: str = "react"
     planner: str = "auto"
     answerer: str = "auto"
+    react_max_steps: int = 4
     llm_api_key: str = ""
     llm_base_url: str = DEFAULT_LLM_BASE_URL
     llm_model: str = "gpt-5"
@@ -44,8 +46,10 @@ def load_settings(env_file: str | Path = ".env") -> Settings:
     load_env_file(Path(env_file))
 
     return Settings(
+        agent_mode=os.getenv("AGENT_MODE", "react").strip().lower(),
         planner=os.getenv("AGENT_PLANNER", "auto").strip().lower(),
         answerer=os.getenv("AGENT_ANSWERER", "auto").strip().lower(),
+        react_max_steps=_int_env("REACT_MAX_STEPS", 4),
         llm_api_key=(
             os.getenv("LLM_API_KEY")
             or os.getenv("OPENAI_API_KEY")
@@ -76,3 +80,15 @@ def _float_env(name: str, default: float) -> float:
         return float(raw)
     except ValueError:
         return default
+
+
+def _int_env(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return max(1, value)

@@ -35,12 +35,35 @@ class AnswerResult:
 
 
 @dataclass
+class ReActStep:
+    index: int
+    thought: str
+    action: str | None = None
+    action_input: dict[str, Any] = field(default_factory=dict)
+    observation: str | None = None
+    final_answer: str | None = None
+    source: str = "react"
+    error: str | None = None
+
+
+@dataclass
+class ReActDecision:
+    kind: Literal["action", "final"]
+    thought: str
+    source: str
+    tool_call: ToolCall | None = None
+    final_answer: str | None = None
+    error: str | None = None
+
+
+@dataclass
 class AgentResponse:
     task: str
     answer: str
     messages: list[Message]
     tool_calls: list[ToolCall] = field(default_factory=list)
     tool_results: list[ToolResult] = field(default_factory=list)
+    react_steps: list[ReActStep] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

@@ -15,18 +15,20 @@
 - 操作文件
 - 发起订单或工单
 
-一个最小 agent 至少需要四个部分：
+一个最小 ReAct agent 至少需要五个部分：
 
 1. 任务输入：用户告诉 agent 要做什么。
-2. 规划器：判断这个任务需不需要工具，需要哪个工具，需要什么参数。
-3. 工具系统：把可用工具注册起来，并按名称调用。
-4. 结果生成：把工具返回的数据交给 LLM 或模板回答器，整理成用户能看懂的回答。
+2. ReAct 控制器：判断下一步是继续调用工具，还是输出最终回答。
+3. 规划/兜底器：LLM 不可用时，用规则判断需要哪个工具和参数。
+4. 工具系统：把可用工具注册起来，并按名称调用。
+5. 结果生成：把工具返回的数据交给 LLM 或模板回答器，整理成用户能看懂的回答。
 
 本项目中，这四个部分分别对应：
 
 ```text
 用户任务      -> main.py
 规划器        -> src/mini_agent/planner.py
+ReAct 控制器  -> src/mini_agent/react.py
 工具系统      -> src/mini_agent/tools.py
 结果生成      -> src/mini_agent/answerer.py
 ```
@@ -44,29 +46,27 @@
 1. `main.py` 读取命令行里的用户任务。
 2. `create_default_agent()` 创建一个默认 agent。
 3. `agent.run(task)` 开始执行任务。
-4. planner 判断任务是否需要调用工具。默认优先使用 `LLMPlanner`，没有 API key 或模型调用失败时回退到 `RuleBasedPlanner`。
-5. planner 从任务里提取城市“上海”。
-6. planner 生成一个工具调用：
+4. ReAct reasoner 判断下一步应该是 `Action`。
+5. ReAct reasoner 生成一个工具调用：
 
 ```python
 ToolCall(name="get_weather", arguments={"city": "上海"})
 ```
 
-7. agent 通过 `ToolRegistry.execute()` 找到名为 `get_weather` 的工具。
-8. 天气工具执行 `query_weather(city="上海")`。
-9. 工具返回 `ToolResult`。
-10. agent 把工具结果交给 answerer，由 LLM 或模板生成最终回答。
+6. agent 通过 `ToolRegistry.execute()` 找到名为 `get_weather` 的工具。
+7. 天气工具执行 `WeatherService.query(city="上海")`。
+8. 工具返回 `ToolResult`，这个结果成为 ReAct 的 `Observation`。
+9. ReAct reasoner 根据 Observation 决定输出 `Final Answer`。
+10. agent 返回最终回答和完整 trace。
 
 你可以把它理解成这条链路：
 
 ```text
 User Task
-  -> Planner
-  -> ToolCall
-  -> ToolRegistry
-  -> Tool
-  -> ToolResult
-  -> Answerer
+  -> Thought
+  -> Action / ToolCall
+  -> Observation / ToolResult
+  -> Thought
   -> Final Answer
 ```
 
@@ -202,7 +202,48 @@ src/mini_agent/tools.py
 
 这就是工具抽象的价值：agent 不关心天气数据从哪里来，它只关心工具输入和工具输出是否符合协议。
 
-## 6. 规划器：agent 如何决定调用工具
+## 6. ReAct：agent 如何边思考边行动
+
+文件：`src/mini_agent/react.py`
+
+ReAct 是 `Reasoning + Acting`。在本项目里，它不是只规划一次工具，而是循环执行：
+
+```text
+Thought -> Action -> Observation -> Thought -> Final Answer
+```
+
+当前实现中，LLM 需要每一步返回结构化 JSON。需要工具时：
+
+```json
+{
+  "type": "action",
+  "thought": "需要查询上海天气。",
+  "action": {
+    "name": "get_weather",
+    "arguments": {
+      "city": "上海"
+    }
+  }
+}
+```
+
+拿到 Observation 后可以结束：
+
+```json
+{
+  "type": "final",
+  "thought": "已经根据天气观察生成回答。",
+  "final_answer": "上海现在适合出门，但建议带伞。"
+}
+```
+
+如果没有配置 LLM，或者 LLM 调用失败，项目会使用 `RuleBasedReActReasoner`：
+
+1. 第一步使用 `RuleBasedPlanner` 判断是否调用天气工具。
+2. 工具执行后拿到 Observation。
+3. 使用 `TemplateAnswerer` 或 `LLMAnswerer` 生成最终回答。
+
+## 7. 规划器：本地兜底如何决定调用工具
 
 文件：`src/mini_agent/planner.py`
 
@@ -272,7 +313,7 @@ planner 不会生成工具调用，因为当前最小版本只支持天气工具
 
 这个 JSON 会被解析成 `ToolCall`，然后交给 agent 执行。
 
-## 7. Agent 主流程
+## 8. Agent 主流程
 
 文件：`src/mini_agent/agent.py`
 
@@ -285,23 +326,22 @@ Agent.run(task: str) -> AgentResponse
 它的执行顺序是：
 
 1. 记录系统消息和用户消息。
-2. 调用 planner 生成工具调用列表。
-3. 如果没有工具调用，返回当前能力范围说明。
-4. 如果有工具调用，逐个执行工具。
-5. 把工具结果追加到 messages。
-6. 调用 answerer 生成最终回答。
+2. 如果启用了 ReAct，进入 `_run_react()` 循环。
+3. 每一步调用 ReAct reasoner 生成 `action` 或 `final`。
+4. 如果是 `action`，通过工具注册表执行工具，并把结果作为 Observation。
+5. 如果是 `final`，写入最终回答并返回。
+6. 如果达到最大步数，基于已有 Observation 兜底生成最终回答。
 
 关键代码结构如下：
 
 ```python
-tool_calls = self.planner.plan(task, self.tools)
+decision = self.react_reasoner.next_step(...)
 
-if not tool_calls:
-    answer = self._answer_without_tool(task)
-    ...
+if decision.kind == "action":
+    result = self._execute_tools([decision.tool_call], messages)
 
-tool_results = self._execute_tools(tool_calls, messages)
-answer_result = self._generate_final_answer(task, messages, tool_results)
+if decision.kind == "final":
+    return AgentResponse(...)
 ```
 
 这就是 agent loop 的最小形态。
@@ -314,7 +354,7 @@ answer_result = self._generate_final_answer(task, messages, tool_results)
 
 本项目只做一轮工具调用，方便初学者建立第一层理解。
 
-## 8. 命令行入口
+## 9. 命令行入口
 
 文件：`main.py`
 
@@ -337,10 +377,11 @@ answer_result = self._generate_final_answer(task, messages, tool_results)
 - messages
 - tool_calls
 - tool_results
+- react_steps
 
 这对学习 agent 非常有帮助，因为 agent 开发的一个核心习惯就是观察 trace。
 
-## 9. 如何新增一个工具
+## 10. 如何新增一个工具
 
 假设你想新增一个“计算器工具”。
 
@@ -380,7 +421,7 @@ registry.register(create_calculator_tool())
 
 在真实 LLM agent 中，第四步通常由大模型根据工具描述自动完成。
 
-## 10. 真实 LLM 是如何接入的
+## 11. 真实 LLM 是如何接入的
 
 真实 LLM 接入代码在：
 
@@ -397,33 +438,35 @@ LLM_API_KEY=你的真实 API Key
 LLM_MODEL=gpt-5
 ```
 
-`LLMPlanner` 做四件事：
+当前 ReAct 控制器做四件事：
 
-1. 把用户任务、系统提示、工具描述发送给模型。
-2. 要求模型返回结构化工具调用，例如 JSON。
-3. 解析 JSON 得到 `ToolCall`。
-4. 交给 agent 执行工具。
+1. 把用户任务、工具描述、历史 trace 和 Observation 发送给模型。
+2. 要求模型返回结构化 JSON，类型是 `action` 或 `final`。
+3. 如果是 `action`，解析成 `ToolCall` 并交给 agent 执行。
+4. 如果是 `final`，直接作为最终回答返回。
 
 伪代码：
 
 ```python
-tool_calls = self.planner.plan(task, self.tools)
+decision = self.react_reasoner.next_step(...)
 ```
 
-关键点是：只要 `plan()` 返回 `list[ToolCall]`，`Agent` 的主流程就不用改。
+关键点是：只要 `next_step()` 返回结构化 `ReActDecision`，`Agent` 就能统一处理下一步行动或最终回答。
 
-这说明好的框架设计会把“规划”和“执行”分开。
+这说明好的框架设计会把“决策”“执行”“观察”“回答”分开。
 
-## 11. 为什么要写测试
+## 12. 为什么要写测试
 
 文件：`tests/test_agent.py`
 
-测试覆盖了四个核心场景：
+测试覆盖了多个核心场景：
 
 1. 天气任务会调用天气工具。
 2. 未收录城市也能返回演示结果。
 3. 非天气任务不会乱调用工具。
 4. LLM 返回 JSON 时可以被解析成 `ToolCall`。
+5. 默认 agent 会记录 `react_steps`。
+6. LLM ReAct 可以先执行 action，再输出 final。
 
 运行：
 
@@ -433,7 +476,7 @@ tool_calls = self.planner.plan(task, self.tools)
 
 agent 开发很容易出现“模型看似聪明，但调用错工具”的问题。测试可以帮你固定关键行为。
 
-## 12. 面试视角：你应该讲清楚什么
+## 13. 面试视角：你应该讲清楚什么
 
 如果面试官问你“agent 框架怎么设计”，你可以从这几个点讲：
 
@@ -442,9 +485,10 @@ agent 开发很容易出现“模型看似聪明，但调用错工具”的问�
 - 工具要有统一协议：名称、描述、参数、执行函数、返回结果。
 - 规划器和执行器要分离，这样可以从规则规划器平滑升级到 LLM 规划器。
 - trace 很重要，因为 agent 的错误通常发生在“选错工具”或“参数提取错”。
+- ReAct 比单步 tool calling 多了 Observation 后继续决策的循环能力。
 - 真实系统还需要权限控制、错误重试、超时、日志、评估和安全边界。
 
-## 13. 下一步学习建议
+## 14. 下一步学习建议
 
 你可以按这个顺序继续扩展：
 

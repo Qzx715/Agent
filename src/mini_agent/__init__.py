@@ -2,8 +2,17 @@ from mini_agent.answerer import LLMAnswerer, TemplateAnswerer
 from mini_agent.agent import Agent, create_default_agent
 from mini_agent.config import Settings, load_settings
 from mini_agent.llm import OpenAICompatibleChatClient
-from mini_agent.models import AgentResponse, AnswerResult, Message, ToolCall, ToolResult
+from mini_agent.models import (
+    AgentResponse,
+    AnswerResult,
+    Message,
+    ReActDecision,
+    ReActStep,
+    ToolCall,
+    ToolResult,
+)
 from mini_agent.planner import LLMPlanner, RuleBasedPlanner
+from mini_agent.react import LLMReActReasoner, RuleBasedReActReasoner
 from mini_agent.tools import Tool, ToolRegistry, create_default_registry
 
 __all__ = [
@@ -14,7 +23,11 @@ __all__ = [
     "LLMAnswerer",
     "Message",
     "OpenAICompatibleChatClient",
+    "ReActDecision",
+    "ReActStep",
     "RuleBasedPlanner",
+    "LLMReActReasoner",
+    "RuleBasedReActReasoner",
     "Settings",
     "TemplateAnswerer",
     "Tool",

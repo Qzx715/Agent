@@ -10,13 +10,21 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from mini_agent import Agent, LLMAnswerer, Settings, create_default_agent  # noqa: E402
+from mini_agent import (  # noqa: E402
+    Agent,
+    LLMAnswerer,
+    LLMReActReasoner,
+    Settings,
+    TemplateAnswerer,
+    create_default_agent,
+)
 from mini_agent.llm import (  # noqa: E402
     LLMClientError,
     OpenAICompatibleChatClient,
     normalize_chat_completions_url,
 )
 from mini_agent.planner import LLMPlanner, RuleBasedPlanner  # noqa: E402
+from mini_agent.react import RuleBasedReActReasoner  # noqa: E402
 from mini_agent.tools import create_default_registry  # noqa: E402
 
 
@@ -149,6 +157,71 @@ class AgentTest(unittest.TestCase):
         self.assertIn("我查到了：上海天气", response.answer)
         self.assertEqual(response.messages[-1].metadata["answer_source"], "template_fallback")
         self.assertEqual(response.messages[-1].metadata["answer_error"], "test llm failure")
+
+    def test_default_agent_records_react_steps(self) -> None:
+        agent = create_default_agent(TEST_SETTINGS)
+
+        response = agent.run("帮我查上海天气")
+
+        self.assertEqual(len(response.react_steps), 2)
+        self.assertEqual(response.react_steps[0].action, "get_weather")
+        self.assertIn("上海天气", response.react_steps[0].observation or "")
+        self.assertIn("上海天气", response.react_steps[1].final_answer or "")
+
+    def test_llm_react_reasoner_runs_action_then_final(self) -> None:
+        class FakeReActClient(OpenAICompatibleChatClient):
+            def __init__(self) -> None:
+                super().__init__(
+                    api_key="test-key",
+                    base_url="https://example.test/v1/chat/completions",
+                    model="test-model",
+                )
+                self.calls = 0
+
+            @property
+            def is_configured(self) -> bool:
+                return True
+
+            def complete_json(self, messages: list[dict[str, str]]) -> dict[str, object]:
+                self.calls += 1
+                if self.calls == 1:
+                    return {
+                        "type": "action",
+                        "thought": "需要查询上海天气。",
+                        "action": {
+                            "name": "get_weather",
+                            "arguments": {"city": "上海"},
+                        },
+                    }
+                return {
+                    "type": "final",
+                    "thought": "已经根据天气观察生成回答。",
+                    "final_answer": "上海现在可以骑车，但注意补水。",
+                }
+
+        answerer = TemplateAnswerer()
+        fallback = RuleBasedReActReasoner(
+            planner=RuleBasedPlanner(),
+            answerer=answerer,
+        )
+        client = FakeReActClient()
+        agent = Agent(
+            name="TestReActAgent",
+            tools=create_default_registry(weather_provider="mock"),
+            planner=RuleBasedPlanner(),
+            answerer=answerer,
+            react_reasoner=LLMReActReasoner(client, fallback=fallback),
+            react_max_steps=4,
+            system_prompt="test",
+        )
+
+        response = agent.run("上海现在适合骑车出门吗")
+
+        self.assertEqual(response.answer, "上海现在可以骑车，但注意补水。")
+        self.assertEqual(client.calls, 2)
+        self.assertEqual(response.tool_calls[0].name, "get_weather")
+        self.assertEqual(response.react_steps[0].source, "llm_react")
+        self.assertEqual(response.react_steps[1].source, "llm_react")
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@
 4. 执行工具
 5. 汇总工具结果并回复用户
 
-项目支持两种规划方式：本地规则规划器和真实 LLM 规划器。最终回答也支持由 LLM 基于工具结果生成，失败时回退到本地模板回答。天气工具默认优先调用真实 Open-Meteo API，失败时回退到本地模拟数据。项目不需要安装第三方依赖。
+项目默认使用 ReAct 流程：LLM 每一步在 `Action` 调工具和 `Final Answer` 之间做选择，工具返回会作为 `Observation` 进入下一步。项目也保留本地规则兜底和模板回答兜底。天气工具默认优先调用真实 Open-Meteo API，失败时回退到本地模拟数据。项目不需要安装第三方依赖。
 
 ## 快速运行
 
@@ -43,6 +43,8 @@
 ```bash
 AGENT_PLANNER=auto
 AGENT_ANSWERER=auto
+AGENT_MODE=react
+REACT_MAX_STEPS=4
 LLM_API_KEY=你的真实 API Key
 LLM_MODEL=gpt-5
 WEATHER_PROVIDER=auto
@@ -63,6 +65,7 @@ WEATHER_PROVIDER=auto
 │   ├── llm.py                      # OpenAI-compatible LLM 客户端
 │   ├── models.py                   # Message、ToolCall、ToolResult 等数据结构
 │   ├── planner.py                  # 规则规划器：判断是否调用工具
+│   ├── react.py                    # ReAct Thought/Action/Observation 循环
 │   ├── tools.py                    # 工具抽象、工具注册表
 │   └── weather.py                  # 真实天气客户端和模拟天气兜底
 ├── tests/test_agent.py             # 单元测试
@@ -77,6 +80,7 @@ WEATHER_PROVIDER=auto
 1. `src/mini_agent/models.py`
 2. `src/mini_agent/tools.py`
 3. `src/mini_agent/planner.py`
-4. `src/mini_agent/agent.py`
-5. `main.py`
-6. `docs/environment_git_and_upgrade.md`
+4. `src/mini_agent/react.py`
+5. `src/mini_agent/agent.py`
+6. `main.py`
+7. `docs/environment_git_and_upgrade.md`
