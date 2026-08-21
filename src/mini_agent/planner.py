@@ -16,7 +16,7 @@ class Planner(Protocol):
 
 
 class RuleBasedPlanner:
-    """A tiny planner that imitates LLM tool selection with simple rules."""
+    """本地规则规划器：用关键词和城市提取模拟 LLM 的工具选择。"""
 
     def plan(self, task: str, tools: ToolRegistry) -> list[ToolCall]:
         if "get_weather" not in tools.names():

@@ -42,6 +42,30 @@ class OpenAICompatibleChatClient:
             "temperature": 0,
             "response_format": {"type": "json_object"},
         }
+        content = self._complete(payload)
+
+        try:
+            parsed = json.loads(content)
+        except json.JSONDecodeError as exc:
+            raise LLMClientError(f"LLM did not return valid JSON: {content}") from exc
+
+        if not isinstance(parsed, dict):
+            raise LLMClientError(f"LLM JSON must be an object: {parsed}")
+        return parsed
+
+    def complete_text(self, messages: list[dict[str, str]]) -> str:
+        if not self.is_configured:
+            raise LLMClientError("LLM client is not configured. Please set LLM_API_KEY.")
+
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": 0.2,
+        }
+        return self._complete(payload)
+
+    def _complete(self, payload: dict[str, object]) -> str:
+        # Chat Completions 调用集中在这里，规划阶段和回答阶段共享同一套 HTTP 逻辑。
         request_url = normalize_chat_completions_url(self.base_url)
         request = urllib.request.Request(
             request_url,
@@ -68,11 +92,6 @@ class OpenAICompatibleChatClient:
         except (KeyError, IndexError, TypeError) as exc:
             raise LLMClientError(f"Unexpected LLM response: {data}") from exc
 
-        try:
-            parsed = json.loads(content)
-        except json.JSONDecodeError as exc:
-            raise LLMClientError(f"LLM did not return valid JSON: {content}") from exc
-
-        if not isinstance(parsed, dict):
-            raise LLMClientError(f"LLM JSON must be an object: {parsed}")
-        return parsed
+        if not isinstance(content, str):
+            raise LLMClientError(f"LLM content must be a string: {content}")
+        return content

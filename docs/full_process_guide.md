@@ -20,7 +20,7 @@
 1. 任务输入：用户告诉 agent 要做什么。
 2. 规划器：判断这个任务需不需要工具，需要哪个工具，需要什么参数。
 3. 工具系统：把可用工具注册起来，并按名称调用。
-4. 结果生成：把工具返回的数据整理成用户能看懂的回答。
+4. 结果生成：把工具返回的数据交给 LLM 或模板回答器，整理成用户能看懂的回答。
 
 本项目中，这四个部分分别对应：
 
@@ -28,7 +28,7 @@
 用户任务      -> main.py
 规划器        -> src/mini_agent/planner.py
 工具系统      -> src/mini_agent/tools.py
-结果生成      -> src/mini_agent/agent.py
+结果生成      -> src/mini_agent/answerer.py
 ```
 
 ## 2. 一次完整调用发生了什么
@@ -55,7 +55,7 @@ ToolCall(name="get_weather", arguments={"city": "上海"})
 7. agent 通过 `ToolRegistry.execute()` 找到名为 `get_weather` 的工具。
 8. 天气工具执行 `query_weather(city="上海")`。
 9. 工具返回 `ToolResult`。
-10. agent 把工具结果整理成最终回答。
+10. agent 把工具结果交给 answerer，由 LLM 或模板生成最终回答。
 
 你可以把它理解成这条链路：
 
@@ -66,6 +66,7 @@ User Task
   -> ToolRegistry
   -> Tool
   -> ToolResult
+  -> Answerer
   -> Final Answer
 ```
 
@@ -288,7 +289,7 @@ Agent.run(task: str) -> AgentResponse
 3. 如果没有工具调用，返回当前能力范围说明。
 4. 如果有工具调用，逐个执行工具。
 5. 把工具结果追加到 messages。
-6. 生成最终回答。
+6. 调用 answerer 生成最终回答。
 
 关键代码结构如下：
 
@@ -300,7 +301,7 @@ if not tool_calls:
     ...
 
 tool_results = self._execute_tools(tool_calls, messages)
-answer = self._compose_final_answer(tool_results)
+answer_result = self._generate_final_answer(task, messages, tool_results)
 ```
 
 这就是 agent loop 的最小形态。
@@ -449,10 +450,10 @@ agent 开发很容易出现“模型看似聪明，但调用错工具”的问�
 
 1. 加一个计算器工具。
 2. 增加一个新的真实工具，例如新闻查询或汇率查询。
-3. 让 LLM 不只做工具规划，也参与最终回答生成。
-4. 支持多轮工具调用。
-5. 给每次运行保存 trace 日志。
-6. 增加工具超时、重试和错误分类。
-7. 给工具参数加更严格的 schema 校验。
+3. 支持多轮工具调用。
+4. 给每次运行保存 trace 日志。
+5. 增加工具超时、重试和错误分类。
+6. 给工具参数加更严格的 schema 校验。
+7. 让 LLM 根据历史对话做多轮追问和澄清。
 
 做完这些，你就已经接触到 agent 开发岗里非常核心的一组工程问题了。

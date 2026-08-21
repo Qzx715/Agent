@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from mini_agent.answerer import Answerer, LLMAnswerer, TemplateAnswerer
 from mini_agent.config import Settings, load_settings
 from mini_agent.llm import OpenAICompatibleChatClient
-from mini_agent.models import AgentResponse, Message, ToolCall, ToolResult
+from mini_agent.models import AgentResponse, AnswerResult, Message, ToolCall, ToolResult
 from mini_agent.planner import LLMPlanner, Planner, RuleBasedPlanner
 from mini_agent.tools import ToolRegistry, create_default_registry
 
@@ -14,11 +15,13 @@ class Agent:
         name: str,
         tools: ToolRegistry,
         planner: Planner,
+        answerer: Answerer,
         system_prompt: str,
     ) -> None:
         self.name = name
         self.tools = tools
         self.planner = planner
+        self.answerer = answerer
         self.system_prompt = system_prompt
 
     def run(self, task: str) -> AgentResponse:
@@ -44,8 +47,18 @@ class Agent:
         )
 
         tool_results = self._execute_tools(tool_calls, messages)
-        answer = self._compose_final_answer(tool_results)
-        messages.append(Message(role="assistant", content=answer))
+        answer_result = self._generate_final_answer(task, messages, tool_results)
+        answer = answer_result.content
+        messages.append(
+            Message(
+                role="assistant",
+                content=answer,
+                metadata={
+                    "answer_source": answer_result.source,
+                    "answer_error": answer_result.error,
+                },
+            )
+        )
 
         return AgentResponse(
             task=task,
@@ -81,15 +94,18 @@ class Agent:
             )
         return results
 
-    def _compose_final_answer(self, tool_results: list[ToolResult]) -> str:
-        if not tool_results:
-            return "我没有拿到工具结果，暂时无法完成这个任务。"
-
-        if len(tool_results) == 1:
-            return f"我查到了：{tool_results[0].content}"
-
-        joined = "\n".join(f"- {result.content}" for result in tool_results)
-        return f"我查到了这些结果：\n{joined}"
+    def _generate_final_answer(
+        self,
+        task: str,
+        messages: list[Message],
+        tool_results: list[ToolResult],
+    ) -> AnswerResult:
+        # 回答生成独立成一层：LLM 可负责自然表达，模板回答器保证无 key 时仍可运行。
+        return self.answerer.generate(
+            task=task,
+            messages=messages,
+            tool_results=tool_results,
+        )
 
     def _answer_without_tool(self, task: str) -> str:
         return (
@@ -101,7 +117,9 @@ class Agent:
 
 def create_default_agent(settings: Settings | None = None) -> Agent:
     settings = settings or load_settings()
-    planner = create_planner(settings)
+    llm_client = create_llm_client(settings)
+    planner = create_planner(settings, llm_client)
+    answerer = create_answerer(settings, llm_client)
 
     return Agent(
         name="MiniAgent",
@@ -110,6 +128,7 @@ def create_default_agent(settings: Settings | None = None) -> Agent:
             weather_timeout_seconds=settings.weather_timeout_seconds,
         ),
         planner=planner,
+        answerer=answerer,
         system_prompt=(
             "你是一个最小 agent。你的职责是理解用户任务，"
             "必要时调用工具，并基于工具结果回复用户。"
@@ -117,14 +136,30 @@ def create_default_agent(settings: Settings | None = None) -> Agent:
     )
 
 
-def create_planner(settings: Settings) -> Planner:
-    if settings.planner == "rule":
-        return RuleBasedPlanner()
-
-    llm_client = OpenAICompatibleChatClient(
+def create_llm_client(settings: Settings) -> OpenAICompatibleChatClient:
+    return OpenAICompatibleChatClient(
         api_key=settings.llm_api_key,
         base_url=settings.llm_base_url,
         model=settings.llm_model,
         timeout_seconds=settings.llm_timeout_seconds,
     )
+
+
+def create_planner(
+    settings: Settings,
+    llm_client: OpenAICompatibleChatClient,
+) -> Planner:
+    if settings.planner == "rule":
+        return RuleBasedPlanner()
+
     return LLMPlanner(llm_client, fallback=RuleBasedPlanner())
+
+
+def create_answerer(
+    settings: Settings,
+    llm_client: OpenAICompatibleChatClient,
+) -> Answerer:
+    if settings.answerer == "template":
+        return TemplateAnswerer()
+
+    return LLMAnswerer(llm_client, fallback=TemplateAnswerer())

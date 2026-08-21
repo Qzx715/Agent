@@ -10,9 +10,13 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from mini_agent import Settings, create_default_agent  # noqa: E402
-from mini_agent.llm import OpenAICompatibleChatClient, normalize_chat_completions_url  # noqa: E402
-from mini_agent.planner import LLMPlanner  # noqa: E402
+from mini_agent import Agent, LLMAnswerer, Settings, create_default_agent  # noqa: E402
+from mini_agent.llm import (  # noqa: E402
+    LLMClientError,
+    OpenAICompatibleChatClient,
+    normalize_chat_completions_url,
+)
+from mini_agent.planner import LLMPlanner, RuleBasedPlanner  # noqa: E402
 from mini_agent.tools import create_default_registry  # noqa: E402
 
 
@@ -88,6 +92,63 @@ class AgentTest(unittest.TestCase):
             normalize_chat_completions_url("https://api.openai.com/v1/chat/completions"),
             "https://api.openai.com/v1/chat/completions",
         )
+
+    def test_llm_answerer_generates_final_answer(self) -> None:
+        class FakeAnswerClient(OpenAICompatibleChatClient):
+            @property
+            def is_configured(self) -> bool:
+                return True
+
+            def complete_text(self, messages: list[dict[str, str]]) -> str:
+                return "LLM整理后的回答：上海当前有降雨风险，建议带伞。"
+
+        agent = Agent(
+            name="TestAgent",
+            tools=create_default_registry(weather_provider="mock"),
+            planner=RuleBasedPlanner(),
+            answerer=LLMAnswerer(
+                FakeAnswerClient(
+                    api_key="test-key",
+                    base_url="https://example.test/v1/chat/completions",
+                    model="test-model",
+                )
+            ),
+            system_prompt="test",
+        )
+
+        response = agent.run("帮我查上海天气")
+
+        self.assertEqual(response.answer, "LLM整理后的回答：上海当前有降雨风险，建议带伞。")
+        self.assertEqual(response.messages[-1].metadata["answer_source"], "llm")
+
+    def test_llm_answerer_falls_back_to_template_answer(self) -> None:
+        class BrokenAnswerClient(OpenAICompatibleChatClient):
+            @property
+            def is_configured(self) -> bool:
+                return True
+
+            def complete_text(self, messages: list[dict[str, str]]) -> str:
+                raise LLMClientError("test llm failure")
+
+        agent = Agent(
+            name="TestAgent",
+            tools=create_default_registry(weather_provider="mock"),
+            planner=RuleBasedPlanner(),
+            answerer=LLMAnswerer(
+                BrokenAnswerClient(
+                    api_key="test-key",
+                    base_url="https://example.test/v1/chat/completions",
+                    model="test-model",
+                )
+            ),
+            system_prompt="test",
+        )
+
+        response = agent.run("帮我查上海天气")
+
+        self.assertIn("我查到了：上海天气", response.answer)
+        self.assertEqual(response.messages[-1].metadata["answer_source"], "template_fallback")
+        self.assertEqual(response.messages[-1].metadata["answer_error"], "test llm failure")
 
 
 if __name__ == "__main__":

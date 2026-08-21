@@ -28,6 +28,13 @@ class ToolResult:
 
 
 @dataclass
+class AnswerResult:
+    content: str
+    source: str
+    error: str | None = None
+
+
+@dataclass
 class AgentResponse:
     task: str
     answer: str

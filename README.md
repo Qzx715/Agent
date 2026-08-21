@@ -8,7 +8,7 @@
 4. 执行工具
 5. 汇总工具结果并回复用户
 
-项目支持两种规划方式：本地规则规划器和真实 LLM 规划器。天气工具默认优先调用真实 Open-Meteo API，失败时回退到本地模拟数据。项目不需要安装第三方依赖。
+项目支持两种规划方式：本地规则规划器和真实 LLM 规划器。最终回答也支持由 LLM 基于工具结果生成，失败时回退到本地模板回答。天气工具默认优先调用真实 Open-Meteo API，失败时回退到本地模拟数据。项目不需要安装第三方依赖。
 
 ## 快速运行
 
@@ -42,6 +42,7 @@
 
 ```bash
 AGENT_PLANNER=auto
+AGENT_ANSWERER=auto
 LLM_API_KEY=你的真实 API Key
 LLM_MODEL=gpt-5
 WEATHER_PROVIDER=auto
@@ -57,6 +58,7 @@ WEATHER_PROVIDER=auto
 ├── pyproject.toml                  # 项目元信息
 ├── src/mini_agent/
 │   ├── agent.py                    # Agent 主流程
+│   ├── answerer.py                 # 最终回答生成器
 │   ├── config.py                   # 环境变量配置
 │   ├── llm.py                      # OpenAI-compatible LLM 客户端
 │   ├── models.py                   # Message、ToolCall、ToolResult 等数据结构
