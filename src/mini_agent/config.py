@@ -16,6 +16,7 @@ class Settings:
     react_max_steps: int = 4
     memory_enabled: bool = True
     memory_max_turns: int = 3
+    memory_retrieval_limit: int = 3
     llm_api_key: str = ""
     llm_base_url: str = DEFAULT_LLM_BASE_URL
     llm_model: str = "gpt-5"
@@ -54,6 +55,7 @@ def load_settings(env_file: str | Path = ".env") -> Settings:
         react_max_steps=_int_env("REACT_MAX_STEPS", 4),
         memory_enabled=_bool_env("AGENT_MEMORY_ENABLED", True),
         memory_max_turns=_int_env("AGENT_MEMORY_MAX_TURNS", 3),
+        memory_retrieval_limit=_int_env("AGENT_MEMORY_RETRIEVAL_LIMIT", 3),
         llm_api_key=(
             os.getenv("LLM_API_KEY")
             or os.getenv("OPENAI_API_KEY")

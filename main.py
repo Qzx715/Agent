@@ -32,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--chat",
         action="store_true",
-        help="Start an interactive multi-turn chat session with short-term memory.",
+        help="Start an interactive multi-turn chat session with layered memory.",
     )
     return parser
 

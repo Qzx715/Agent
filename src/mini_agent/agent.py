@@ -53,7 +53,7 @@ class Agent:
         # messages 是 agent 的运行轨迹，既用于调试，也方便后续接入真实 LLM 多轮对话。
         messages = [
             Message(role="system", content=self.system_prompt),
-            *self._memory_messages(),
+            *self._memory_messages(reasoning_task),
             Message(role="user", content=task),
         ]
 
@@ -99,7 +99,7 @@ class Agent:
         # ReAct 主循环：Thought -> Action -> Observation -> ... -> Final Answer。
         messages = [
             Message(role="system", content=self.system_prompt),
-            *self._memory_messages(),
+            *self._memory_messages(reasoning_task),
             Message(role="user", content=task),
         ]
         tool_calls: list[ToolCall] = []
@@ -228,10 +228,10 @@ class Agent:
             react_steps=react_steps,
         )
 
-    def _memory_messages(self) -> list[Message]:
+    def _memory_messages(self, task: str) -> list[Message]:
         if self.memory is None:
             return []
-        return self.memory.to_messages()
+        return self.memory.to_messages(task)
 
     def _contextualize_task(self, task: str) -> str:
         if self.memory is None:
@@ -242,7 +242,9 @@ class Agent:
         if self.memory is None:
             return
         self.memory.remember(task, response)
-        response.memory_turns = self.memory.snapshot()
+        memory_snapshot = self.memory.snapshot(task)
+        response.memory_turns = memory_snapshot.short_term_turns
+        response.memory_snapshot = memory_snapshot
 
     def _execute_tools(
         self,
@@ -366,4 +368,7 @@ def create_react_reasoner(
 def create_memory(settings: Settings) -> SessionMemory | None:
     if not settings.memory_enabled:
         return None
-    return SessionMemory(max_turns=settings.memory_max_turns)
+    return SessionMemory(
+        max_turns=settings.memory_max_turns,
+        retrieval_limit=settings.memory_retrieval_limit,
+    )

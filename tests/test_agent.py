@@ -237,6 +237,13 @@ class AgentTest(unittest.TestCase):
         self.assertTrue(
             any(message.metadata.get("memory_turn") == 1 for message in second.messages)
         )
+        self.assertIsNotNone(second.memory_snapshot)
+        self.assertTrue(
+            any(
+                message.metadata.get("memory_layer") == "layered_context"
+                for message in second.messages
+            )
+        )
 
     def test_short_term_memory_keeps_recent_turn_limit(self) -> None:
         settings = Settings(
@@ -254,6 +261,50 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(len(response.memory_turns), 1)
         self.assertEqual(response.memory_turns[0].index, 2)
         self.assertEqual(response.memory_turns[0].metadata["latest_city"], "北京")
+
+    def test_layered_memory_keeps_structured_state_and_summary(self) -> None:
+        settings = Settings(
+            agent_mode="rule_react",
+            planner="rule",
+            answerer="template",
+            weather_provider="mock",
+            memory_max_turns=1,
+        )
+        agent = create_default_agent(settings)
+
+        agent.run("帮我查上海天气")
+        response = agent.run("帮我查北京天气")
+
+        self.assertIsNotNone(response.memory_snapshot)
+        snapshot = response.memory_snapshot
+        assert snapshot is not None
+        self.assertEqual(snapshot.structured_state.latest_city, "北京")
+        self.assertEqual(snapshot.structured_state.task_goal, "查询北京天气")
+        self.assertIn("上海", snapshot.summary)
+        self.assertEqual(snapshot.long_term_count, 2)
+        self.assertEqual(len(snapshot.short_term_turns), 1)
+
+    def test_layered_memory_retrieves_long_term_records_by_similarity(self) -> None:
+        settings = Settings(
+            agent_mode="rule_react",
+            planner="rule",
+            answerer="template",
+            weather_provider="mock",
+            memory_max_turns=1,
+        )
+        agent = create_default_agent(settings)
+
+        agent.run("帮我查上海天气")
+        agent.run("帮我查北京天气")
+
+        self.assertIsNotNone(agent.memory)
+        memory = agent.memory
+        assert memory is not None
+        results = memory.retrieve("上海适合骑车吗")
+
+        self.assertGreaterEqual(len(results), 1)
+        self.assertEqual(results[0].metadata["latest_city"], "上海")
+        self.assertGreater(results[0].score, 0)
 
 
 if __name__ == "__main__":

@@ -66,6 +66,41 @@ class MemoryTurn:
 
 
 @dataclass
+class StructuredMemoryState:
+    latest_city: str | None = None
+    user_preferences: list[str] = field(default_factory=list)
+    task_goal: str | None = None
+    last_tool_names: list[str] = field(default_factory=list)
+    last_tool_summary: str | None = None
+    turn_count: int = 0
+
+
+@dataclass
+class LongTermMemoryRecord:
+    index: int
+    text: str
+    metadata: dict[str, Any] = field(default_factory=dict)
+    vector: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass
+class MemorySearchResult:
+    index: int
+    text: str
+    score: float
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class MemorySnapshot:
+    short_term_turns: list[MemoryTurn] = field(default_factory=list)
+    structured_state: StructuredMemoryState = field(default_factory=StructuredMemoryState)
+    summary: str = ""
+    retrieved_memories: list[MemorySearchResult] = field(default_factory=list)
+    long_term_count: int = 0
+
+
+@dataclass
 class AgentResponse:
     task: str
     answer: str
@@ -74,6 +109,7 @@ class AgentResponse:
     tool_results: list[ToolResult] = field(default_factory=list)
     react_steps: list[ReActStep] = field(default_factory=list)
     memory_turns: list[MemoryTurn] = field(default_factory=list)
+    memory_snapshot: MemorySnapshot | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

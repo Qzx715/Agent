@@ -10,7 +10,7 @@
 
 项目默认使用 ReAct 流程：LLM 每一步在 `Action` 调工具和 `Final Answer` 之间做选择，工具返回会作为 `Observation` 进入下一步。项目也保留本地规则兜底和模板回答兜底。天气工具默认优先调用真实 Open-Meteo API，失败时回退到本地模拟数据。项目不需要安装第三方依赖。
 
-项目还支持最小短期会话记忆：同一个 `Agent` 实例会保留最近几轮用户任务、回答和工具摘要，用于理解“那适合骑车吗？”这类上下文追问。记忆只保存在当前进程内，不会写入数据库或文件。
+项目还支持最小分层记忆体系：短时记忆保留当前任务附近的原始对话；结构化记忆保存城市、偏好、任务目标等关键变量；摘要记忆压缩更早历史；长期记忆使用本地向量相似度检索相关历史。记忆只保存在当前进程内，不会写入数据库或文件。
 
 ## 快速运行
 
@@ -55,6 +55,7 @@ AGENT_MODE=react
 REACT_MAX_STEPS=4
 AGENT_MEMORY_ENABLED=true
 AGENT_MEMORY_MAX_TURNS=3
+AGENT_MEMORY_RETRIEVAL_LIMIT=3
 LLM_API_KEY=你的真实 API Key
 LLM_MODEL=gpt-5
 WEATHER_PROVIDER=auto
@@ -73,7 +74,7 @@ WEATHER_PROVIDER=auto
 │   ├── answerer.py                 # 最终回答生成器
 │   ├── config.py                   # 环境变量配置
 │   ├── llm.py                      # OpenAI-compatible LLM 客户端
-│   ├── memory.py                   # 最小短期会话记忆
+│   ├── memory.py                   # 分层会话记忆和本地向量检索
 │   ├── models.py                   # Message、ToolCall、ToolResult 等数据结构
 │   ├── planner.py                  # 规则规划器：判断是否调用工具
 │   ├── react.py                    # ReAct Thought/Action/Observation 循环
